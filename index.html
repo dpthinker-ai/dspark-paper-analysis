@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DSpark 论文精读 · 置信度调度 + 半自回归的投机解码</title>
+<script>(function(){try{var t=localStorage.getItem('dspark-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();</script>
 <meta name="description" content="DSpark 论文深度解读：半自回归生成 + 硬件感知置信度调度，让大模型投机解码草稿更准、验证更省。图文并茂的结构化技术解读。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,12 +33,37 @@
   --drop:#5d6b84;           /* slate */
   --violet:#9d8cff;
   --grid:rgba(255,255,255,.035);
+  --c-line:rgba(255,255,255,.10);
   --shadow:0 24px 60px -24px rgba(0,0,0,.7);
   --maxw:1180px;
   --serif:"Fraunces","Noto Serif SC",Georgia,serif;
   --sans:"Noto Sans SC","Helvetica Neue",Arial,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
 }
+html[data-theme="light"]{
+  --bg:#f3f1ea;
+  --bg-1:#ffffff;
+  --bg-2:#fbfaf5;
+  --bg-3:#ecebe2;
+  --panel:#fbfaf5;
+  --ink:#1b1f27;
+  --ink-2:#47525e;
+  --ink-3:#79838f;
+  --line:rgba(22,24,32,.10);
+  --line-2:rgba(22,24,32,.17);
+  --spark:#c1760b;
+  --spark-soft:#9a5d06;
+  --flow:#0e7c9c;
+  --flow-deep:#0a6182;
+  --accept:#1a9a53;
+  --reject:#d2455a;
+  --drop:#8a93a1;
+  --violet:#6857ce;
+  --grid:rgba(22,24,32,.05);
+  --c-line:rgba(22,24,32,.14);
+  --shadow:0 22px 48px -28px rgba(20,22,40,.22);
+}
+html{transition:none}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{
@@ -61,6 +87,12 @@ body::after{
   -webkit-mask-image:radial-gradient(ellipse 120% 90% at 50% 0,#000 30%,transparent 85%);
           mask-image:radial-gradient(ellipse 120% 90% at 50% 0,#000 30%,transparent 85%);
 }
+html[data-theme="light"] body::before{
+  background:
+    radial-gradient(900px 540px at 82% -8%, rgba(193,118,11,.13), transparent 60%),
+    radial-gradient(800px 600px at 8% 12%, rgba(14,124,156,.10), transparent 60%),
+    linear-gradient(180deg,#f6f4ed,#f2f0e8 60%,#efece3);
+}
 a{color:var(--flow);text-decoration:none}
 a:hover{color:var(--spark)}
 ::selection{background:rgba(255,180,58,.28);color:#fff}
@@ -73,6 +105,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:50;
   padding:14px clamp(16px,4vw,40px);
   background:rgba(9,12,18,.72);backdrop-filter:blur(14px);
   border-bottom:1px solid var(--line);}
+html[data-theme="light"] nav{background:rgba(245,243,236,.80)}
 nav .brand{font-family:var(--mono);font-weight:700;letter-spacing:.5px;font-size:15px;color:var(--ink)}
 nav .brand b{color:var(--spark)}
 nav .spacer{flex:1}
@@ -81,6 +114,15 @@ nav .links a{
   font-size:13px;color:var(--ink-3);padding:6px 11px;border-radius:7px;
   font-weight:500;transition:.2s;white-space:nowrap}
 nav .links a:hover,nav .links a.on{color:var(--ink);background:var(--bg-3)}
+.themebtn{margin-left:6px;width:38px;height:38px;flex:0 0 auto;border-radius:10px;
+  border:1px solid var(--line-2);background:var(--bg-2);color:var(--ink-2);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;transition:.25s;font-size:0}
+.themebtn:hover{color:var(--spark);border-color:var(--spark);background:var(--bg-3);transform:translateY(-1px)}
+.themebtn svg{width:18px;height:18px}
+.themebtn .sun{display:none}
+.themebtn .moon{display:block}
+html[data-theme="light"] .themebtn .sun{display:block}
+html[data-theme="light"] .themebtn .moon{display:none}
 .navtoggle{display:none}
 @media(max-width:880px){
   nav .links{display:none}
@@ -271,6 +313,10 @@ sub,sup{font-family:var(--mono);font-size:.72em}
     <a href="#deploy">部署</a>
     <a href="#end">结语</a>
   </div>
+  <button class="themebtn" id="themeBtn" aria-label="切换深色/浅色主题" title="切换深色/浅色主题">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+  </button>
 </nav>
 
 <!-- ============ HERO ============ -->
@@ -464,7 +510,7 @@ sub,sup{font-family:var(--mono);font-size:.72em}
 
       <!-- ===== STAGE 2: DSpark drafter ===== -->
       <text x="68" y="140" class="lbl">② DSpark 草稿器：重并行主干 + 轻量序列头 + 置信度头，一轮产出整块草稿</text>
-      <rect x="70" y="152" width="860" height="232" rx="16" fill="url(#bbg)" stroke="var(--line-2)"/>
+      <rect x="70" y="152" width="860" height="232" rx="16" fill="var(--bg-2)" stroke="var(--line-2)"/>
 
       <!-- parallel backbone -->
       <rect x="92" y="172" width="556" height="70" rx="11" fill="rgba(70,212,230,.06)" stroke="var(--flow)" stroke-opacity=".5"/>
@@ -740,7 +786,7 @@ sub,sup{font-family:var(--mono);font-size:.72em}
         <div class="ctitle">静态阈值扫描：拦掉注定被拒的尾巴，接受率飙升</div>
         <div class="csub">阈值 0 = 标准固定长度验证 · 数值为整体接受率区间</div>
         <div id="fig5-chart"></div>
-        <div class="legend"><span><i style="background:var(--bg-3);border:1px solid var(--line-2)"></i>阈值=0</span><span><i style="background:var(--accept)"></i>高阈值</span></div>
+        <div class="legend"><span><i style="background:var(--drop)"></i>阈值=0</span><span><i style="background:var(--accept)"></i>高阈值</span></div>
       </div>
       <p class="note">闲聊收益最大（45.7%→95.7%）——高熵分布下固定验证最浪费；数学/代码本就高，剪枝更温和。</p>
     </div>
@@ -887,7 +933,8 @@ window.addEventListener('DOMContentLoaded',()=>{
 /* ========== CHART HELPERS ========== */
 const NS='http://www.w3.org/2000/svg';
 function el(n,a){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;}
-const C={spark:'#ffb43a',flow:'#46d4e6',violet:'#9d8cff',accept:'#54e09b',reject:'#ff7a8a',drop:'#5d6b84',ink3:'#6f7e96',ink2:'#aab7cd',line:'rgba(255,255,255,.10)'};
+let C={};
+function palette(){const s=getComputedStyle(document.documentElement);const g=k=>(s.getPropertyValue(k)||'').trim()||'#888';return {spark:g('--spark'),flow:g('--flow'),violet:g('--violet'),accept:g('--accept'),reject:g('--reject'),drop:g('--drop'),ink3:g('--ink-3'),ink2:g('--ink-2'),line:g('--c-line')};}
 function txt(p,x,y,s,o={}){const t=el('text',{x,y,fill:o.fill||C.ink3,'font-family':'JetBrains Mono, monospace','font-size':o.fs||11,'text-anchor':o.ta||'start','font-weight':o.fw||400});t.textContent=s;p.appendChild(t);return t;}
 function animateOnView(svg,fn){const o=new IntersectionObserver((es)=>{es.forEach(e=>{if(e.isIntersecting){fn();o.disconnect();}})},{threshold:.25});o.observe(svg);}
 
@@ -966,7 +1013,7 @@ function fig5(){
   groupedBars('fig5-chart',{
     groups:['数学','代码','闲聊'],
     series:[
-      {color:'#3a4860',values:[76.9,67.6,45.7]},
+      {color:C.drop,values:[76.9,67.6,45.7]},
       {color:C.accept,values:[92.5,92.0,95.7]}
     ],
     unit:'%',ymax:100,fmt:v=>v.toFixed(0)+'%'
@@ -1071,7 +1118,24 @@ function fig8(){
   animateOnView(svg,()=>{path.style.strokeDashoffset=0;peak.style.opacity=1;tail.style.opacity=1;});
 }
 
-window.addEventListener('DOMContentLoaded',()=>{fig2();fig4();fig5();fig6();fig7();fig8();});
+function renderCharts(){
+  C=palette();
+  ['fig2-chart','fig4-chart','fig5-chart','fig6-chart','fig7-chart','fig8-chart'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerHTML='';});
+  fig2();fig4();fig5();fig6();fig7();fig8();
+}
+function setTheme(t){
+  document.documentElement.setAttribute('data-theme',t);
+  try{localStorage.setItem('dspark-theme',t);}catch(e){}
+  renderCharts();
+}
+window.addEventListener('DOMContentLoaded',()=>{
+  renderCharts();
+  const btn=document.getElementById('themeBtn');
+  if(btn)btn.addEventListener('click',()=>{
+    const cur=document.documentElement.getAttribute('data-theme')==='light'?'light':'dark';
+    setTheme(cur==='light'?'dark':'light');
+  });
+});
 </script>
 </body>
 </html>
