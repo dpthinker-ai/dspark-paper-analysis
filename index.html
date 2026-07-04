@@ -598,8 +598,8 @@ sub,sup{font-family:var(--mono);font-size:.72em}
     <div class="reveal d1">
       <div class="fbox" style="margin-top:0">
         <span class="tag">因果块分布</span>
-        <div data-tex>\[ P(X\mid x_0)=\prod_{k=1}^{\gamma}p_k(x_k\mid x_0,x_{<k}) \]</div>
-        <div data-tex>\[ p_k(v\mid x_0,x_{<k})=\frac{\exp\!\big(U_k(v)+B_k(x_0,x_{<k},v)\big)}{\sum_{u\in\mathcal V}\exp\!\big(U_k(u)+B_k(x_0,x_{<k},u)\big)} \]</div>
+        <div data-tex>\[ P(X\mid x_0)=\prod_{k=1}^{\gamma}p_k(x_k\mid x_0,x_{&lt;k}) \]</div>
+        <div data-tex>\[ p_k(v\mid x_0,x_{&lt;k})=\frac{\exp\!\big(U_k(v)+B_k(x_0,x_{&lt;k},v)\big)}{\sum_{u\in\mathcal V}\exp\!\big(U_k(u)+B_k(x_0,x_{&lt;k},u)\big)} \]</div>
         <div class="cap"><span class="tl">U<sub>k</sub></span> 来自并行主干（与上下文有关、与块内采样无关），<span class="tl">B<sub>k</sub></span> 由轻量序列头给出，把"已经选了什么"注入进来。要求 <span class="tl">T<sub>sequential</sub> ≪ T<sub>parallel</sub></span>，整体草稿延迟仍由并行阶段主导。</div>
       </div>
     </div>
