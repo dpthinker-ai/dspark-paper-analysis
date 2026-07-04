@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DSpark → LiteRT-LM 技术可迁移性对照</title>
+<script>(function(){try{var t=localStorage.getItem('dspark-theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();</script>
+<meta name="description" content="把 DSpark 的服务端投机解码技术迁移到 Google AI Edge 端侧运行时 LiteRT-LM：逐组件可迁移性对照分析（半自回归草稿 / 置信度剪枝 / 硬件感知调度器）。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Noto+Serif+SC:wght@500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<div id="progress"></div>
+<nav>
+  <div class="brand">D<b>Spark</b><span style="color:var(--ink-3);font-weight:400">→ LiteRT-LM</span></div>
+  <div class="spacer"></div>
+  <div class="links">
+    <a href="index.html">← 论文精读</a>
+    <a href="#tldr">结论</a>
+    <a href="#ctx">前提</a>
+    <a href="#map">对照图</a>
+    <a href="#detail">逐组件</a>
+    <a href="#rec">建议</a>
+  </div>
+  <button class="themebtn" id="themeBtn" aria-label="切换深色/浅色主题" title="切换深色/浅色主题">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+  </button>
+</nav>
+
+<!-- ===== HERO ===== -->
+<header class="hero wrap" id="top" style="min-height:auto;padding-top:120px;padding-bottom:40px">
+  <div class="reveal in"><span class="tagchip"><span class="dot"></span>技术迁移分析 · DSpark ↔ Google AI Edge</span></div>
+  <h1 class="reveal in d1" style="font-size:clamp(40px,8vw,84px);line-height:1;letter-spacing:-1px">
+    DSpark <span style="color:var(--ink-3)">→</span> <span class="d spark-glow">LiteRT-LM</span></h1>
+  <div class="sub reveal in d2" style="max-width:26ch">把服务端投机解码搬上端侧,能搬什么、搬不了什么?</div>
+  <p class="one reveal in d3">把 DSpark(为 DeepSeek-V4 <em>千级并发 GPU 集群</em>设计)的技术,映射到 <em>LiteRT-LM</em>(Google AI Edge 的端侧、单用户 C++ 运行时)。结论:<strong>算法级的草稿质量思想能过去,系统级的负载调度思想过不去。</strong></p>
+  <div class="hero-badges reveal in d4">
+    <div class="badge gr"><div class="v">✓ 可迁移</div><div class="l">半自回归草稿<br>提升接受长度 τ</div></div>
+    <div class="badge"><div class="v">◐ 部分</div><div class="l">置信度剪枝<br>目标改为省电/降温</div></div>
+    <div class="badge" style="--reject:#ff7a8a"><div class="v" style="color:var(--reject)">✕ 失效</div><div class="l">硬件感知批调度器<br>端侧无并发可调</div></div>
+  </div>
+</header>
+<div class="section-divider"></div>
+
+<!-- ===== TL;DR ===== -->
+<section id="tldr" class="wrap" style="padding-top:60px">
+  <div class="eyebrow reveal">一句话结论</div>
+  <h2 class="reveal"><span class="num">00</span>问题的性质变了</h2>
+  <p class="lead reveal"><strong>LiteRT-LM 本身已经内置了端侧投机解码</strong>——通过 Gemma 4 的 <em>MTP(Multi-Token Prediction)drafter</em>,移动 GPU 上解码 &gt;2× 且无损,一个 <code>--enable-speculative-decoding=true</code> 即可开启。所以真正的问题不是"能不能把投机解码搬上去",而是:<strong>DSpark 的两项创新,能否改进 LiteRT-LM 已有的 MTP 方案?</strong></p>
+  <div class="highlight-box reveal">
+    <h4>为什么这很关键</h4>
+    <p style="margin:0">DSpark 论文对标的生产基线,名字就叫 <strong>MTP-1</strong>——而 MTP 正是 LiteRT-LM 端侧草稿头用的那一族。换句话说,DSpark 是 MTP 式草稿的<em>进化</em>:它的半自回归设计,专门修复 MTP/并行草稿"各位置独立预测 → 后缀接受率崩塌"这个失效模式。因此它对端侧最有价值的贡献,恰恰是<strong>草稿质量</strong>那一块。</p>
+  </div>
+</section>
+<div class="section-divider"></div>
+
+<!-- ===== CONTEXT ===== -->
+<section id="ctx" class="wrap">
+  <div class="eyebrow reveal">第一部分 · 前提</div>
+  <h2 class="reveal"><span class="num">01</span>LiteRT-LM 是什么、已经有什么</h2>
+  <div class="grid g2 reveal">
+    <div class="card"><div class="ic">1</div><h4>端侧 · 单用户 · C++ 运行时</h4><p>Google AI Edge 的生产级端侧 LLM 运行时(TFLite → MediaPipe LLM Inference → LiteRT-LM 谱系)。<em>Engine / Session / Conversation</em> 三层做<strong>单会话</strong> prefill/decode + KV cache,后端覆盖 CPU/XNNPACK、GPU(OpenCL/Metal/WebGPU)、NPU(QNN)。运行 Gemma / Gemini Nano / Llama / Phi / Qwen。</p></div>
+    <div class="card" style="border-color:var(--accept)"><div class="ic" style="color:var(--accept);border-color:var(--accept)">2</div><h4>已内置投机解码(MTP)</h4><p>v0.10.1 引入 speculative decoding,v0.11.0 引入 Gemma 4 <strong>单位置 MTP drafter</strong>:轻量草稿头与主模型跑在<em>同一硬件 IP</em>、共享 KV cache 与激活,移动 GPU 解码 <strong>&gt;2×</strong>(LiteRT-LM 上最高 2.2×,跨框架最高 3×)、无损。未采用 Medusa/EAGLE。</p></div>
+  </div>
+  <p class="note reveal">注意覆盖限制:并非所有 <code>.litertlm</code> 包都内嵌 drafter(如 12B 音频包会报 <code>TF_LITE_MTP_DRAFTER not found</code>);NPU 偏好定长编译图。以上为对 Google AI Edge 官方文档/仓库/发布记录的检索结论(2026-07,v0.14 活跃迭代)。</p>
+
+  <h3 class="reveal">根因:服务端与端侧的假设是相反的</h3>
+  <p class="reveal">DSpark 的<em>所有</em>优化都挂在一个目标函数上:聚合吞吐 <span class="tl">Θ = τ · SPS(B)</span>。而这里的 <span class="tl">B</span>(批大小)维度,是<strong>服务端多用户独有</strong>的。端侧把 <span class="tl">B</span> 锁死为 1 之后,整套系统级前提就塌了。</p>
+</section>
+
+<!-- ===== MAP (centerpiece SVG) ===== -->
+<section id="map" class="wrap" style="padding-top:20px">
+  <div class="eyebrow reveal">第二部分 · 对照图</div>
+  <h2 class="reveal"><span class="num">02</span>三大组件的端侧命运</h2>
+  <div class="diagram reveal">
+    <svg viewBox="0 0 1000 600" role="img" aria-label="DSpark 组件到 LiteRT-LM 端侧的可迁移性对照图">
+      <defs>
+        <marker id="ar" markerWidth="10" markerHeight="10" refX="6.5" refY="3.2" orient="auto"><path d="M0,0 L6.5,3.2 L0,6.4 Z" fill="var(--ink-3)"/></marker>
+        <style>
+          .pt{font-family:var(--serif);font-size:17px;font-weight:600;fill:var(--ink)}
+          .ln{font-family:var(--sans);font-size:13.5px;fill:var(--ink-2)}
+          .mono{font-family:var(--mono);font-size:12.5px;fill:var(--ink-3)}
+          .cmp{font-family:var(--sans);font-size:15.5px;font-weight:700;fill:var(--ink)}
+          .sub{font-family:var(--sans);font-size:12.5px;fill:var(--ink-3)}
+          .mid{font-family:var(--sans);font-size:13px;fill:var(--ink-2)}
+          .vt{font-family:var(--mono);font-size:13.5px;font-weight:700}
+        </style>
+      </defs>
+
+      <!-- top: server vs device panels -->
+      <rect x="36" y="16" width="438" height="150" rx="14" fill="var(--bg-2)" stroke="var(--line-2)"/>
+      <text x="58" y="46" class="pt">服务端 · DeepSeek-V4 集群</text>
+      <!-- gpu stack icon -->
+      <g stroke="var(--flow)" fill="none" stroke-width="1.6"><rect x="410" y="30" width="44" height="9" rx="2"/><rect x="410" y="42" width="44" height="9" rx="2"/><rect x="410" y="54" width="44" height="9" rx="2"/></g>
+      <text x="58" y="82" class="ln">并发 R ≫ 1（多租户批处理）</text>
+      <text x="58" y="110" class="ln">目标：聚合吞吐 Θ = τ · SPS(B)</text>
+      <text x="58" y="138" class="ln">核心瓶颈：batch 容量争抢</text>
+
+      <rect x="526" y="16" width="438" height="150" rx="14" fill="var(--bg-2)" stroke="var(--line-2)"/>
+      <text x="548" y="46" class="pt">端侧 · LiteRT-LM</text>
+      <!-- phone icon -->
+      <g stroke="var(--spark)" fill="none" stroke-width="1.6"><rect x="922" y="28" width="26" height="42" rx="5"/><line x1="931" y1="34" x2="939" y2="34"/><circle cx="935" cy="63" r="1.6" fill="var(--spark)"/></g>
+      <text x="548" y="82" class="ln">并发 R = 1（单用户单会话）</text>
+      <text x="548" y="110" class="ln">目标：单序列延迟 / 能耗</text>
+      <text x="548" y="138" class="ln">核心瓶颈：访存带宽 + 内存 + 功耗</text>
+
+      <!-- VS -->
+      <circle cx="500" cy="91" r="23" fill="var(--bg-3)" stroke="var(--line-2)"/>
+      <text x="500" y="96" text-anchor="middle" class="vt" fill="var(--ink-2)">VS</text>
+
+      <!-- reframe banner -->
+      <rect x="36" y="182" width="928" height="44" rx="11" fill="rgba(255,180,58,.08)" stroke="var(--spark)" stroke-opacity=".55"/>
+      <text x="500" y="209" text-anchor="middle" class="ln" fill="var(--spark-soft)" font-weight="600">LiteRT-LM 已内置 MTP 投机解码 —— 问题是「能否改进」，而非「能否添加」</text>
+
+      <!-- column headers -->
+      <text x="58" y="258" class="mono">DSPARK 组件（服务端前提）</text>
+      <text x="404" y="258" class="mono">端侧现实</text>
+      <text x="800" y="258" class="mono">判定</text>
+
+      <!-- ROW 1 : pass -->
+      <rect x="36" y="268" width="928" height="94" rx="12" fill="var(--bg-1)" stroke="var(--line)"/>
+      <rect x="36" y="268" width="5" height="94" rx="2" fill="var(--accept)"/>
+      <text x="58" y="300" class="cmp">① 半自回归草稿</text>
+      <text x="58" y="322" class="sub">并行主干 + 轻量序列头 → 提升接受长度 τ</text>
+      <text x="58" y="344" class="sub">（Markov 头，延迟开销仅 0.2%–1.3%）</text>
+      <line x1="366" y1="315" x2="398" y2="315" stroke="var(--ink-3)" stroke-width="1.5" marker-end="url(#ar)"/>
+      <text x="410" y="305" class="mid">端侧 decode 访存受限 → 算力闲置，</text>
+      <text x="410" y="325" class="mid">↑τ 直接降延迟、比服务端更划算；</text>
+      <text x="410" y="345" class="mid">但 5×MoE 重主干应换<tspan fill="var(--accept)" font-weight="700">稠密小草稿</tspan></text>
+      <rect x="792" y="292" width="150" height="46" rx="23" fill="rgba(84,224,155,.12)" stroke="var(--accept)"/>
+      <text x="867" y="314" text-anchor="middle" class="vt" fill="var(--accept)">✓ 可迁移</text>
+      <text x="867" y="330" text-anchor="middle" class="sub" fill="var(--accept)">最有价值</text>
+
+      <!-- ROW 2 : partial -->
+      <rect x="36" y="374" width="928" height="94" rx="12" fill="var(--bg-1)" stroke="var(--line)"/>
+      <rect x="36" y="374" width="5" height="94" rx="2" fill="var(--spark)"/>
+      <text x="58" y="406" class="cmp">② 置信度头剪枝</text>
+      <text x="58" y="428" class="sub">验得更聪明：剪掉低置信尾巴 token</text>
+      <text x="58" y="450" class="sub">（confidence head + STS 校准）</text>
+      <line x1="366" y1="421" x2="398" y2="421" stroke="var(--ink-3)" stroke-width="1.5" marker-end="url(#ar)"/>
+      <text x="410" y="411" class="mid">端侧多验几个 token ≈ 免费（访存受限）；</text>
+      <text x="410" y="431" class="mid">收益从「还 batch 容量」→<tspan fill="var(--spark)" font-weight="700">「省电 / 降温」</tspan>；</text>
+      <text x="410" y="451" class="mid">STS 阈值需按「能耗-延迟」重新校准</text>
+      <rect x="792" y="398" width="150" height="46" rx="23" fill="rgba(255,180,58,.12)" stroke="var(--spark)"/>
+      <text x="867" y="420" text-anchor="middle" class="vt" fill="var(--spark)">◐ 部分迁移</text>
+      <text x="867" y="436" text-anchor="middle" class="sub" fill="var(--spark)">换优化目标</text>
+
+      <!-- ROW 3 : fail -->
+      <rect x="36" y="480" width="928" height="94" rx="12" fill="var(--bg-1)" stroke="var(--line)"/>
+      <rect x="36" y="480" width="5" height="94" rx="2" fill="var(--reject)"/>
+      <text x="58" y="512" class="cmp">② 硬件感知批调度器</text>
+      <text x="58" y="534" class="sub">按 Θ=τ·SPS(B) 随并发动态收缩验证预算</text>
+      <text x="58" y="556" class="sub">（贪心 top-K + ZOS/CUDA Graph 基建）</text>
+      <line x1="366" y1="527" x2="398" y2="527" stroke="var(--ink-3)" stroke-width="1.5" marker-end="url(#ar)"/>
+      <text x="410" y="517" class="mid">R = 1 → SPS(B) 坍缩成单点，</text>
+      <text x="410" y="537" class="mid">「负载」自变量消失、无 batch 可仲裁；</text>
+      <text x="410" y="557" class="mid">GPU 调度基建在端侧<tspan fill="var(--reject)" font-weight="700">空转</tspan></text>
+      <rect x="792" y="504" width="150" height="46" rx="23" fill="rgba(255,122,138,.12)" stroke="var(--reject)"/>
+      <text x="867" y="526" text-anchor="middle" class="vt" fill="var(--reject)">✕ 失效</text>
+      <text x="867" y="542" text-anchor="middle" class="sub" fill="var(--reject)">退化为1维功耗控制</text>
+    </svg>
+  </div>
+  <p class="note reveal">纵向读:同一套「Θ = τ · SPS(B)」目标,在服务端把三个组件串成一条增益链;端侧 B≡1 后,只有作用于 τ 的那一环还站得住。</p>
+</section>
+<div class="section-divider"></div>
+
+<!-- ===== DETAIL ===== -->
+<section id="detail" class="wrap">
+  <div class="eyebrow reveal">第三部分 · 逐组件详解</div>
+  <h2 class="reveal"><span class="num">03</span>三条迁移通道</h2>
+
+  <div class="lane pass reveal">
+    <div class="lh"><h4>① 半自回归草稿 —— 最该移植的一块</h4><span class="verdict pass">✓ 可迁移</span></div>
+    <div class="flow">
+      <div class="box"><span class="t">DSPARK 前提</span>并行主干产出整块,再用轻量 Markov/RNN 序列头把 token 间依赖接回来,修复后缀接受率衰减 → 更长 τ。</div>
+      <div class="arrow">→</div>
+      <div class="box"><span class="t">端侧命运</span>LiteRT 用的<strong>单位置 MTP</strong>正是 DSpark 所批评的那一族。端侧 decode 访存受限,↑τ 直接降延迟——比服务端更划算。</div>
+    </div>
+    <p style="margin:14px 0 0;font-size:14px;color:var(--ink-2)"><strong>怎么落:</strong>把 DSpark 的 Markov 头(低秩 <span class="tl">r=256</span>,开销 0.2%–1.3%)作为对 LiteRT 单位置 MTP drafter 的<em>接受长度增强</em>。<strong>但一定要换主干</strong>:DSpark 的 3–5 层 MoE 主干在端侧不合适(专家权重常驻、单用户利用率低),应改用稠密小草稿或直接增强现有 MTP 头。</p>
+  </div>
+
+  <div class="lane partial reveal">
+    <div class="lh"><h4>② 置信度头剪枝 —— 能过去,但要换目标</h4><span class="verdict partial">◐ 部分迁移</span></div>
+    <div class="flow">
+      <div class="box"><span class="t">DSPARK 前提</span>置信度头预测前缀存活概率,剪掉注定被拒的尾巴 token,<strong>把 batch 容量还给其他并发请求</strong>。</div>
+      <div class="arrow">→</div>
+      <div class="box"><span class="t">端侧命运</span>batch=1 时多验几个 token 的 FLOPs 几乎<strong>免费</strong>(算力单元本就闲置),不存在"抢占其他请求"的收益。</div>
+    </div>
+    <p style="margin:14px 0 0;font-size:14px;color:var(--ink-2)"><strong>怎么落:</strong>置信度头仍有用,但价值从"抢回 batch 容量"变成<em>省本地算力、功耗和发热</em>(对手机/手表续航是真实收益)。保留置信度头 + STS,但用"能耗-延迟"目标(而非 SPS(B) 曲线)重新校准阈值。更贴端侧的是 DSpark 自己列为 future work 的<strong>难度感知早退</strong>——复杂 query 直接跳过整块草稿,省电效果更直接。</p>
+  </div>
+
+  <div class="lane fail reveal">
+    <div class="lh"><h4>② 硬件感知批调度器 —— 前提整个消失</h4><span class="verdict fail">✕ 失效</span></div>
+    <div class="flow">
+      <div class="box"><span class="t">DSPARK 前提</span>存在理由是一句话:高并发下每多验一个被拒 token,就挤占其他活跃请求的 batch 容量;于是按实时负载沿 SPS(B) 曲线动态收缩验证预算。</div>
+      <div class="arrow">→</div>
+      <div class="box"><span class="t">端侧命运</span>并发恒为 1,SPS(B) 坍缩成单点,"负载"自变量消失。调度器退化成"按电量/发热/延迟调节单序列验证宽度"的一维控制器。</div>
+    </div>
+    <p style="margin:14px 0 0;font-size:14px;color:var(--ink-2)"><strong>怎么落:不必移植。</strong>它背后的 GPU 基建(预 profile 容量表、ZOS/CUDA Graph、变长验证 kernel)在端侧要么空转、要么要全部替换;而 NPU 偏好定长编译图,与动态验证长度相冲突——端侧一个<em>固定验证宽度</em>就够了。</p>
+  </div>
+</section>
+<div class="section-divider"></div>
+
+<!-- ===== ASSUMPTION TABLE ===== -->
+<section class="wrap" style="padding-top:20px">
+  <h3 class="reveal">服务端 vs 端侧:假设对照表</h3>
+  <div class="tablewrap reveal">
+    <table style="min-width:560px">
+      <thead><tr><th style="text-align:left">维度</th><th>服务端(DSpark / DeepSeek-V4)</th><th>端侧(LiteRT-LM)</th></tr></thead>
+      <tbody>
+        <tr><td class="model">并发 R</td><td>≫ 1(多租户批处理)</td><td class="dim">≡ 1(单用户单会话)</td></tr>
+        <tr><td class="model">优化目标</td><td>聚合吞吐 Θ=τ·SPS(B)</td><td class="dim">单序列延迟 / 能耗</td></tr>
+        <tr><td class="model">主要瓶颈</td><td>batch 容量(算力受限)</td><td class="dim">访存带宽 + 内存 + 功耗</td></tr>
+        <tr><td class="model">多验一个 token</td><td>挤占他人 batch 容量(有代价)</td><td class="dim">算力闲置 ≈ 免费</td></tr>
+        <tr><td class="model">草稿主干</td><td>3–5 层 MoE(可承受)</td><td class="dim">须稠密小模型(MoE 常驻不划算)</td></tr>
+        <tr><td class="model">"负载"自变量</td><td>随并发实时变化 → 需调度</td><td class="dim">不存在 → 无需负载调度</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+<div class="section-divider"></div>
+
+<!-- ===== RECOMMENDATION ===== -->
+<section id="rec" class="wrap">
+  <div class="eyebrow reveal">第四部分 · 建议</div>
+  <h2 class="reveal"><span class="num">04</span>该做什么、不该做什么</h2>
+  <div class="grid g2 reveal">
+    <div class="card" style="border-color:var(--accept)"><div class="ic" style="color:var(--accept);border-color:var(--accept)">✓</div><h4>值得做</h4><p>① 把 DSpark 的<strong>轻量 Markov 序列头</strong>作为对 LiteRT 单位置 MTP drafter 的<em>接受长度增强</em>做原型验证。② 加<strong>难度感知早退</strong>省电。前提是运行时能支持自定义 drafter 的序列采样环,并保证逐 token 精确 softmax(无损验证)。</p></div>
+    <div class="card" style="border-color:var(--reject)"><div class="ic" style="color:var(--reject);border-color:var(--reject)">✕</div><h4>不必做</h4><p>硬件感知<strong>批调度器</strong>——端侧无并发可调,一个静态/自适应的<em>固定验证宽度</em>就够了。DSpark 的系统级卖点(移动服务 Pareto 前沿)在单设备上没有对应物。</p></div>
+  </div>
+
+  <h3 class="reveal">落地的现实前提</h3>
+  <ul class="flowsteps reveal">
+    <li><b>运行时支持自定义 drafter + 序列采样环</b>,且保证逐 token 精确 softmax。LiteRT 现有 MTP 路径绑定 Gemma 4 打包 drafter,且非所有包都内嵌 drafter。</li>
+    <li><b>换稠密小草稿主干</b>,与目标模型共享 KV cache 与激活(LiteRT 的 MTP 已这么做)。</li>
+    <li><b>NPU 定长图约束</b>:端侧倾向固定草稿/验证长度,进一步说明动态调度器不适配。</li>
+  </ul>
+
+  <div class="highlight-box reveal">
+    <h4>一句话</h4>
+    <p style="margin:0">能过去的是 DSpark 的<strong>算法级草稿质量思想</strong>(半自回归修后缀衰减 → 更长 τ → 端侧更低延迟);过不去的是它的<strong>服务端系统级调度思想</strong>(负载感知、批容量仲裁)——因为端侧根本没有"负载"这个维度。</p>
+  </div>
+
+  <div class="pills reveal" style="margin-top:24px">
+    <span class="pill"><b>τ↑</b> 半自回归可迁移</span>
+    <span class="pill"><b>省电</b> 置信度剪枝换目标</span>
+    <span class="pill"><b>R=1</b> 调度器失效</span>
+    <span class="pill"><b>MTP</b> LiteRT 已内置</span>
+    <span class="pill"><b>难度早退</b> 更贴端侧</span>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <p style="color:var(--ink-2);font-size:15px"><b style="font-family:var(--mono)">DSpark → LiteRT-LM</b> · 技术可迁移性对照</p>
+      <p>本页为 <a href="index.html">DSpark 论文精读</a> 的配套分析。LiteRT-LM 相关能力(端侧运行时架构、已内置 MTP 投机解码、后端与限制)为对 Google AI Edge 官方文档、GitHub 仓库与发布记录的检索结论(2026-07);DSpark 部分取自论文原文。判断为工程分析,非官方结论,供参考。</p>
+    </div>
+    <div class="mono">
+      <a href="index.html">← 论文精读</a><br>
+      解读生成：Claude · 2026-07-04<br>
+      <a href="#top">↑ 回到顶部</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+const prog=document.getElementById('progress');
+const links=[...document.querySelectorAll('nav .links a[href^="#"]')];
+const secs=links.map(a=>document.querySelector(a.getAttribute('href')));
+function onScroll(){
+  const h=document.documentElement;
+  prog.style.width=(h.scrollTop/(h.scrollHeight-h.clientHeight)*100)+'%';
+  let idx=-1;
+  secs.forEach((s,i)=>{if(s&&s.getBoundingClientRect().top<=140)idx=i;});
+  links.forEach((a,i)=>a.classList.toggle('on',i===idx));
+}
+document.addEventListener('scroll',onScroll,{passive:true});onScroll();
+const io=new IntersectionObserver((es)=>{es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}})},{threshold:.12});
+document.querySelectorAll('.reveal:not(.in)').forEach(el=>io.observe(el));
+function render(){
+  if(!window.renderMathInElement)return setTimeout(render,120);
+  document.querySelectorAll('[data-tex]').forEach(el=>{try{window.renderMathInElement(el,{delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false});}catch(e){}});
+}
+window.addEventListener('DOMContentLoaded',()=>{
+  render();
+  const btn=document.getElementById('themeBtn');
+  if(btn)btn.addEventListener('click',()=>{
+    const cur=document.documentElement.getAttribute('data-theme')==='light'?'light':'dark';
+    const next=cur==='light'?'dark':'light';
+    document.documentElement.setAttribute('data-theme',next);
+    try{localStorage.setItem('dspark-theme',next);}catch(e){}
+  });
+});
+</script>
+</body>
+</html>
